@@ -1,0 +1,124 @@
+# CLAUDE.md — Buy Round Arena 3D
+
+## What this is
+A browser first-person shooter in **one self-contained HTML file**. Each round starts with a buy phase, there's online multiplayer, two teams (Attackers vs Defenders), and bots. It runs as a Claude artifact and as a static site on Netlify or GitHub Pages.
+
+The owner is a young hobby developer who asks for features in short, casual messages. Each change should be shipped in full (built, tested, published and sent). Explain it in plain language, with a short list of what changed and the keys/buttons to use. Always say what was and wasn't tested (scripted or headless browser vs a real phone).
+
+## Git / GitHub (read first)
+- Repo: `velichkovadim14-rgb/vad.github.io`. GitHub Pages serves `index.html` from `main`.
+- **Always push finished changes straight to `main`** (the owner asked for this). Commit, then `git push origin HEAD:main`, and also push the session branch if the session requires one. Don't open pull requests unless asked.
+- In cloud sessions `/home/claude`, `/tmp/maps.json` and `/mnt/user-data` don't exist. Work on `index.html` in the repo directly (maps are already built in). Patch it with the same exact-match `r(a,b)` Python helper, then extract the `<script>` to check with `node --check`.
+- Tests: `tools/test-desktop.js` (hit/headshot checks + remote player jump/crouch screenshots) and `tools/test-mobile.js` (phone load). Run with `cd <dir with new.html> && node tools/...` — they load `new.html` from the current folder; Playwright/Chromium are pre-installed.
+
+## Files
+| Path | Purpose |
+|---|---|
+| `/home/claude/tpl.html` | **Master source.** All edits go here. Contains the placeholder `const MAPS=__MAPS__;` |
+| `/tmp/maps.json` | The 5 maps (`n`, `d`, `rows`, `sa` attacker spawns, `sb` defender spawns). Substituted into `__MAPS__` at build. `/tmp` may be wiped, so back it up next to tpl.html if a session restarts. |
+| `/home/claude/tpl.bak*` | Backups before each patch (`tpl.bak12` = before jump/crouch). Make a new one before each change. |
+| `/mnt/user-data/outputs/buy-round-arena-3d.html` | Built output |
+| `/mnt/user-data/outputs/netlify-site/index.html` | Same build, named for Netlify/GitHub Pages. This is the file sent to the user and published. |
+| `/mnt/user-data/outputs/buy-round-arena.html` | Old 2D version (legacy, not maintained) |
+| `/tmp/patch_*.py` | Past patch scripts (teams, gear, knife, insp, touch, layout, jump) |
+
+**Artifact:** slug `02dec14f-7492-4b70-8f25-55367ea0bdd8`, URL https://claude.ai/artifact/1MZFy2AgtiRb4iiAfN9ZnP. Last version `1796322538-b8d5`.
+
+## Build
+```python
+t = open('/home/claude/tpl.html').read().replace('__MAPS__', open('/tmp/maps.json').read())
+# write to both outputs, and extract <script>…</script> into /tmp/t.js
+```
+Then run `node --check /tmp/t.js`.
+
+## Edit workflow (follow every time)
+1. `cp tpl.html tpl.bakN`
+2. Write a Python patch script with an exact-match helper `r(a,b)`. It should `assert s.count(a)==1` and then replace. Don't use blind sed on code, because the file is dense one-liners.
+3. Build, then run `node --check`.
+4. Run the tests (below) and fix any failures.
+5. Call `get_artifact` to get the live version, then `publish_files` with `base_version`. On a 409, re-read the live version and don't overwrite blindly.
+6. If new room event topics were added, call `declare_capabilities` (publish can't set them). The current topics are all "interact": `shot, hit, kill, phase, bothit, botkill, nade, stun, botstun`.
+7. `SendUserFile` with `netlify-site/index.html`, then give a short plain summary and the artifact link.
+
+## Tests
+- Node smoke tests in `/tmp`: `smoke.js`, `smoke2.js`, `smoke3.js` (spawns/teams), `net.js` (in-memory PeerJS host and 2 clients), `gear2.js` (grenades/taser/knife), `touch.js`/`touch2.js` (touch and layout editor). They load `/tmp/t.js` through `new Function(src+';return {...}')` with Proxy canvas stubs.
+  - When new DOM APIs are used, the stubs need extending. Ones already added: `measureText`, `style.setProperty`, `classList.add/remove/contains`, `document.body`, `querySelectorAll`, `navigator`, `matchMedia`, `setInterval` (stubbed to a no-op or else the tests hang), `setPointerCapture`, `getBoundingClientRect`.
+  - Run each with `timeout 60 node file.js`.
+- **Headless Chrome (most valuable):** Playwright with `executable_path='/usr/bin/google-chrome'`, `--no-sandbox`, blocking `http*` requests. Scripts:
+  - `/tmp/pw.py`: load check in mobile emulation
+  - `/tmp/pw2.py`: start practice
+  - `/tmp/pw3.py`: real CDP touch events
+  - `/tmp/pw4.py`: desktop jump/crouch/mouse
+  - Always check `pageerror` and look at a screenshot. The Node tests missed a real bug once: markup placed after `<script>` gave a null `addEventListener`, which meant a black screen on phones.
+- **Placement rule:** new HTML must go **before** the main `<script>`. The script runs immediately and queries elements.
+
+## Architecture (inside tpl.html)
+- **Render:** Canvas 2D raycaster at 960×540.
+  - DDA walls with textures, z-buffer `zb`.
+  - ImageData floor/ceiling casting (`FWd=480`, Uint32 `f32`).
+  - Billboard sprites in column strips, fog from `SHADE`.
+  - Camera height `camC` (0.5 standing, raised by jump `me.z`, lowered by crouch `me.cr`). The horizon is `hor = H/2 + pitch + kick + bob`, and `PMAX=480` lets you look all the way up/down.
+- **Player state `me`:** position, `z`/`vz`/`cr`, `yaw`, `pitch`, `kick`, `bloom`, `hp`, `pri`/`sec`/`slot`, `ammo`, reload timer `rl`, `money`, `team`, `gear{flash,smoke,he,taser}`, `util` (the selected gear or knife), `stun`.
+- **Weapons:** `wp(cat,name,cost,dmg,rate,spread,pellets,mag,reload,auto,kick,len,th,magType,scope,opts)`.
+  - Categories are Pistols, SMGs, Shotguns, Rifles and Snipers, 19 guns in total.
+  - Non-pistols were deliberately nerfed and recoil was increased.
+  - Firing is hitscan with spread, multiplied by moving, scope and `stance()` (jump ×2.2, crouch ×0.65).
+- **Gear (`GEAR`, `UT`):** Armor, Heavy Armor, Flashbang ($200, max 2), Smoke ($300), HE ($300, 85 damage, radius 4.5), Taser ($500, 3 s stun, range 6).
+  - The knife is free in slot 3 and does 55 damage at about 1.5 range.
+  - Keys: `3` knife, `4` flash, `5` smoke, `6` HE, `7` taser, then click to use.
+  - The flash colour is the setting `S.fc`, with swatches and a colour picker.
+- **Inspect:** `F` (sets `inspectT`). Firing, reloading or switching cancels it.
+- **Controls (desktop):**
+  - WASD, mouse, Space jump, C/Ctrl crouch, 1/2/Q/wheel to switch, R reload, B buy, Esc pause.
+  - The cursor is hidden while playing.
+  - Mouse movement turns the camera even without pointer lock (`noLock` fallback), and the screen edges turn the camera when the mouse isn't locked.
+- **Touch controls (`#tui`):**
+  - Auto-detected (`S.touch` = auto/on/off).
+  - Left half is a floating joystick. Dragging the right half looks around.
+  - Buttons: FIRE, SCOPE, RELOAD, SWAP, INSPECT, JUMP, CROUCH, gear row, BUY, fullscreen and pause. A "rotate your phone" overlay shows in portrait.
+  - The layout editor ("Move touch buttons…") saves `S.tpos` as screen fractions plus `S.tsize`.
+- **Settings:** stored in `localStorage` under key `bra3d`, in the object `S`.
+  - Values: sens, fov, vol, quality, minimap, invert, bots per team, difficulty, touch, tsize, tpos, fc, and crosshair (style/colour/size/thickness/gap/dot/outline).
+  - The player name is stored under `bra3d-name`.
+- **Teams:** `TEAMS=[Attackers #ff9a4d, Defenders #4aa3ff]`.
+  - Spawns come from the map's `sa`/`sb`, so the teams start on opposite sides.
+  - Friendly fire is off.
+  - Winning a round pays $1000, losing pays $400, and each kill pays $300 (money caps at $9000).
+- **Networking:**
+  - `getRoom(code,host)` tries Claude's artifact `room` first, then falls back to **PeerJS** for Netlify/GitHub Pages. PeerJS uses a star topology with host peer id `bra3d-<code>` and loads from the jsdelivr CDN, with unpkg as a backup.
+  - The host is authoritative for bots, which are sent in presence `b` as a flat array with stride 4: `[x,y,hp%,team]`.
+  - Presence keys: `x,y,a,hp,al,w,n,s,h,b,t,z,c` (`z` jump height, `c` crouch 0–1).
+  - Events: `shot`, `hit`, `kill`, `phase`, `bothit`, `botkill`, `nade`, `stun`, `botstun`.
+
+## Deployment notes for the user
+- **Netlify:** upload `index.html`.
+- **GitHub Pages:** the username is `velichkovadim14-rgb`.
+  - The suggested project repo is `vad`, which gives `https://velichkovadim14-rgb.github.io/vad`.
+  - The root site would need a repo named `velichkovadim14-rgb.github.io`.
+  - Turn it on in Settings → Pages → Deploy from branch `main`, `/(root)`.
+
+## Feature history (in order)
+1. 2D buy-round shooter with online play
+2. 3D, main menu, Esc/pause, settings, buy menu
+3. Map selection, Host/Join buttons
+4. Better graphics and more guns
+5. Bot count and difficulty
+6. Bots on your team, crosshair settings
+7. Opposite-side and fixed spawns
+8. Netlify online fix (PeerJS)
+9. Attackers/Defenders team choice
+10. More recoil, nerfs, better gun models, flash/smoke/HE/taser, flash colour setting
+11. Full up/down look
+12. Knife in slot 3
+13. Inspect (F)
+14. Mobile touch controls
+15. Movable/resizable touch buttons
+16. Fixed the black screen on phones
+17. Jump, crouch, hidden cursor and always-on mouse look
+18. Bullets follow pitch (aim up/down), headshots 2.5× with gold hit marker, jump/crouch synced online (presence `z`,`c`), bots hit crouching/jumping players less
+
+## Ideas not done yet / known limits
+- The inspect animation is the same for every weapon.
+- Aiming up/down matters now, which may be hard on phones: touch aim assist could help.
+- Bots are never crouched/jumping, so they're always full height.
+- Nothing has been tested on a real phone or on iOS Safari.
