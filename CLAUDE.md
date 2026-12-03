@@ -9,7 +9,7 @@ The owner is a young hobby developer who asks for features in short, casual mess
 - Repo: `velichkovadim14-rgb/vad.github.io`. GitHub Pages serves `index.html` from `main`.
 - **Always push finished changes straight to `main`** (the owner asked for this). Commit, then `git push origin HEAD:main`, and also push the session branch if the session requires one. Don't open pull requests unless asked.
 - In cloud sessions `/home/claude`, `/tmp/maps.json` and `/mnt/user-data` don't exist. Work on `index.html` in the repo directly (maps are already built in). Patch it with the same exact-match `r(a,b)` Python helper, then extract the `<script>` to check with `node --check`.
-- Tests: `tools/test-desktop.js` (hit/headshot checks + remote player jump/crouch screenshots) and `tools/test-mobile.js` (phone load). Run with `cd <dir with new.html> && node tools/...` — they load `new.html` from the current folder; Playwright/Chromium are pre-installed.
+- Tests: `tools/test-desktop.js` (hit/headshot checks + remote player jump/crouch screenshots) `tools/test-mobile.js` (phone load) and `tools/test-models.js` (3D model screenshots: front/side/back/crouch/jump/walk, bots, fps). Run with `cd <dir with new.html> && node tools/...` — they load `new.html` from the current folder; Playwright/Chromium are pre-installed.
 
 ## Files
 | Path | Purpose |
@@ -22,7 +22,7 @@ The owner is a young hobby developer who asks for features in short, casual mess
 | `/mnt/user-data/outputs/buy-round-arena.html` | Old 2D version (legacy, not maintained) |
 | `/tmp/patch_*.py` | Past patch scripts (teams, gear, knife, insp, touch, layout, jump) |
 
-**Artifact:** slug `02dec14f-7492-4b70-8f25-55367ea0bdd8`, URL https://claude.ai/artifact/1MZFy2AgtiRb4iiAfN9ZnP. Last version `1796322538-b8d5`.
+**Artifact:** slug `02dec14f-7492-4b70-8f25-55367ea0bdd8`, URL https://claude.ai/artifact/1MZFy2AgtiRb4iiAfN9ZnP. Last version `1796324000-29f6`.
 
 ## Build
 ```python
@@ -56,7 +56,8 @@ Then run `node --check /tmp/t.js`.
 - **Render:** Canvas 2D raycaster at 960×540.
   - DDA walls with textures, z-buffer `zb`.
   - ImageData floor/ceiling casting (`FWd=480`, Uint32 `f32`).
-  - Billboard sprites in column strips, fog from `SHADE`.
+  - Players and bots are 3D box models (`drawModel`): legs (thigh+shin+boot) with walk swing and knee-bend crouch, torso, head, helmet, visor, gun held with both arms. Faces are back-face culled, depth-sorted, lit by `LIT`, fogged, and clipped to columns where `zb` ≥ the entity's depth. Walk phase is in `ANIM` (keyed by peer id or `b<i>`). Old `sprite()` billboard is unused.
+  - Fog from `SHADE`.
   - Camera height `camC` (0.5 standing, raised by jump `me.z`, lowered by crouch `me.cr`). The horizon is `hor = H/2 + pitch + kick + bob`, and `PMAX=480` lets you look all the way up/down.
 - **Player state `me`:** position, `z`/`vz`/`cr`, `yaw`, `pitch`, `kick`, `bloom`, `hp`, `pri`/`sec`/`slot`, `ammo`, reload timer `rl`, `money`, `team`, `gear{flash,smoke,he,taser}`, `util` (the selected gear or knife), `stun`.
 - **Weapons:** `wp(cat,name,cost,dmg,rate,spread,pellets,mag,reload,auto,kick,len,th,magType,scope,opts)`.
@@ -87,7 +88,7 @@ Then run `node --check /tmp/t.js`.
 - **Networking:**
   - `getRoom(code,host)` tries Claude's artifact `room` first, then falls back to **PeerJS** for Netlify/GitHub Pages. PeerJS uses a star topology with host peer id `bra3d-<code>` and loads from the jsdelivr CDN, with unpkg as a backup.
   - The host is authoritative for bots, which are sent in presence `b` as a flat array with stride 4: `[x,y,hp%,team]`.
-  - Presence keys: `x,y,a,hp,al,w,n,s,h,b,t,z,c` (`z` jump height, `c` crouch 0–1).
+  - Presence keys: `x,y,a,hp,al,w,n,s,h,b,t,z,c,ba` (`z` jump height, `c` crouch 0–1, `ba` host-only array of bot facing angles; bots store it in `b.fa`).
   - Events: `shot`, `hit`, `kill`, `phase`, `bothit`, `botkill`, `nade`, `stun`, `botstun`.
 
 ## Deployment notes for the user
@@ -116,9 +117,11 @@ Then run `node --check /tmp/t.js`.
 16. Fixed the black screen on phones
 17. Jump, crouch, hidden cursor and always-on mouse look
 18. Bullets follow pitch (aim up/down), headshots 2.5× with gold hit marker, jump/crouch synced online (presence `z`,`c`), bots hit crouching/jumping players less
+19. 3D player and bot models that face where they aim, walk animation, crouch/jump poses
 
 ## Ideas not done yet / known limits
 - The inspect animation is the same for every weapon.
+- Models have no death animation and don't tilt their head/gun with pitch.
 - Aiming up/down matters now, which may be hard on phones: touch aim assist could help.
 - Bots are never crouched/jumping, so they're always full height.
 - Nothing has been tested on a real phone or on iOS Safari.
