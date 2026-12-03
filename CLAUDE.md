@@ -9,7 +9,7 @@ The owner is a young hobby developer who asks for features in short, casual mess
 - Repo: `velichkovadim14-rgb/vad.github.io`. GitHub Pages serves `index.html` from `main`.
 - **Always push finished changes straight to `main`** (the owner asked for this). Commit, then `git push origin HEAD:main`, and also push the session branch if the session requires one. Don't open pull requests unless asked.
 - In cloud sessions `/home/claude`, `/tmp/maps.json` and `/mnt/user-data` don't exist. Work on `index.html` in the repo directly (maps are already built in). Patch it with the same exact-match `r(a,b)` Python helper, then extract the `<script>` to check with `node --check`.
-- **Real online test:** `tools/online/` has a local PeerJS server and a two-browser end-to-end test. Setup: in a scratch dir `npm i peerjs@1.5.4 peer@1 express@4`, copy both files in, start `node server.js` in the background (listens on 127.0.0.1:9000; IPv6 isn't available in the sandbox), then `node e2e.js /abs/path/to/new.html`. It serves the PeerJS lib from node_modules instead of the CDN and sets `PEER_OPTS` to the local server. It checks join, map sync, presence `z/c/ba`, a one-tap hit and the bad-code message. The real cloud server (0.peerjs.com) and the CDNs can't be reached from the sandbox.
+- **Real online test:** `tools/online/` has a local PeerJS server and a two-browser end-to-end test. Setup: in a scratch dir `npm i peerjs@1.5.4 peer@1 express@4`, copy both files in, start `node server.js` in the background (listens on 127.0.0.1:9000; IPv6 isn't available in the sandbox), then `node e2e.js /abs/path/to/new.html`. It serves the PeerJS lib from node_modules instead of the CDN and sets `PEER_OPTS` to the local server. It checks join, map sync, presence `z/c/ba`, a one-tap hit and the bad-code message. `e2e-retry.js` checks joining before the host exists and after the host's signalling drops (host returns via `visibilitychange`); `e2e-badcode.js` prints the join message every 5 s for a wrong code. The real cloud server (0.peerjs.com) and the CDNs can't be reached from the sandbox.
 - **Whenever you add a presence key, add it to `PKEYS`** in `buildNet`, or the PeerJS path (GitHub Pages/Netlify) silently drops it. That bug hid jump/crouch and bot facing online until feature 23.
 - Tests: `tools/test-desktop.js` (hit/headshot checks + remote player jump/crouch screenshots) `tools/test-mobile.js` (phone load) `tools/test-onetap.js` (body/head damage per gun), `tools/test-gear.js` (3D knife/grenades/taser screenshots + walk speed per weapon), `tools/test-guns.js` (first-person gun screenshots for all 19 guns + fire/reload/inspect/aim) and `tools/test-models.js` (3D model screenshots: front/side/back/crouch/jump/walk, bots, fps). Run with `cd <dir with new.html> && node tools/...` — they load `new.html` from the current folder; Playwright/Chromium are pre-installed.
 
@@ -24,7 +24,7 @@ The owner is a young hobby developer who asks for features in short, casual mess
 | `/mnt/user-data/outputs/buy-round-arena.html` | Old 2D version (legacy, not maintained) |
 | `/tmp/patch_*.py` | Past patch scripts (teams, gear, knife, insp, touch, layout, jump) |
 
-**Artifact:** slug `02dec14f-7492-4b70-8f25-55367ea0bdd8`, URL https://claude.ai/artifact/1MZFy2AgtiRb4iiAfN9ZnP. Last version `1796325154-2640`.
+**Artifact:** slug `02dec14f-7492-4b70-8f25-55367ea0bdd8`, URL https://claude.ai/artifact/1MZFy2AgtiRb4iiAfN9ZnP. Last version `1796325624-a104`.
 
 ## Build
 ```python
@@ -91,7 +91,7 @@ Then run `node --check /tmp/t.js`.
   - Friendly fire is off.
   - Winning a round pays $1000, losing pays $400, and each kill pays $300 (money caps at $9000).
 - **Networking:**
-  - `getRoom(code,host)` tries Claude's artifact `room` first, then falls back to **PeerJS** for Netlify/GitHub Pages. PeerJS uses a star topology with host peer id `bra3d-<code>` and loads from the jsdelivr CDN, with unpkg as a backup (`PEER_SRC`). `PEER_OPTS.config=ICE` adds Google/Cloudflare STUN plus the free Open Relay TURN (openrelay.metered.ca, may be unreliable) for players on different networks. The peer auto-reconnects to the signalling server on `disconnected`, so the host keeps accepting joins. Joining waits up to 20 s.
+  - `getRoom(code,host)` tries Claude's artifact `room` first, then falls back to **PeerJS** for Netlify/GitHub Pages. PeerJS uses a star topology with host peer id `bra3d-<code>` and loads from the jsdelivr CDN, with unpkg as a backup (`PEER_SRC`). `PEER_OPTS.config=ICE` adds Google/Cloudflare STUN plus the free Open Relay TURN (openrelay.metered.ca, may be unreliable) for players on different networks. The peer auto-reconnects to the signalling server on `disconnected`, so the host keeps accepting joins. Joining keeps retrying `peer.connect` every 2.5 s on `peer-unavailable` (`retryJoin`, shows a countdown in `#join-msg`) and gives up after ~32 s. The `peer-unavailable` retry check must run **before** `done=true` in the error handler, or the join hangs on "Connecting…" forever. `visibilitychange` reconnects the host's peer (`rm._peer`) when the tab comes back. The Claude artifact (room API) and the website (PeerJS) can't join each other's games.
   - The host is authoritative for bots, which are sent in presence `b` as a flat array with stride 4: `[x,y,hp%,team]`.
   - Presence keys: `x,y,a,hp,al,w,n,s,h,b,t,z,c,ba` (`z` jump height, `c` crouch 0–1, `ba` host-only array of bot facing angles; bots store it in `b.fa`).
   - Events: `shot`, `hit`, `kill`, `phase`, `bothit`, `botkill`, `nade`, `stun`, `botstun`.
@@ -127,6 +127,7 @@ Then run `node --check /tmp/t.js`.
 21. 3D knife, grenades and taser; walking speed depends on what you hold
 22. Hand Cannon (deagle) and Kalash one-tap headshots
 23. Online fixes: `PKEYS` now passes `z`,`c`,`ba`; STUN/TURN relay servers; signalling auto-reconnect; CDN backup; clearer error messages
+24. Fixed "no host found": joining keeps looking for the host for 30 s, host reconnects when returning to the tab, clearer messages
 
 ## Ideas not done yet / known limits
 - The inspect animation is the same for every weapon.

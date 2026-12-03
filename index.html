@@ -1081,7 +1081,8 @@ $('nm').value=(()=>{try{return localStorage.getItem('bra3d-name')||''}catch(e){r
 
 function updHint(){
   if(mode!=='playing'){$('hint').textContent='';return}
-  $('hint').textContent=rm?`${hosting?'Hosting':'Joined'} room “${code}” · ${MAPS[mapId].n} · ${TEAMS[me.team].n} · ${hosting?'share this code with friends':'map set by the host'}`:`Practice vs bots · ${MAPS[mapId].n} · ${TEAMS[me.team].n} · ${S.botsA} v ${S.botsD} bots · ${DIFF[S.diff].n}`}
+  $('hint').textContent=rm?`${hosting?'Hosting':'Joined'} room “${code}” · ${MAPS[mapId].n} · ${TEAMS[me.team].n} · ${hosting?'share this code with friends, and keep this game open until they have joined':'map set by the host'}`:`Practice vs bots · ${MAPS[mapId].n} · ${TEAMS[me.team].n} · ${S.botsA} v ${S.botsD} bots · ${DIFF[S.diff].n}`}
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!rm||!rm._peer)return;const p=rm._peer;try{if(!p.destroyed&&p.disconnected)p.reconnect()}catch(e){}});
 function genCode(){const a='abcdefghjkmnpqrstuvwxyz23456789';let c='';for(let i=0;i<5;i++)c+=a[Math.floor(Math.random()*a.length)];return c}
 /* ---------- online networking ----------
    Inside Claude, rooms come from the page's built-in room feature. Anywhere else (Netlify etc.)
@@ -1111,7 +1112,7 @@ function buildNet(peer,myId,host){
       else if(k==='al')cur.al=v===true;
       else cur[k]=Number(v)||0}
     peersM.set(pid,cur)};
-  const net={isNet:true,onLost:null,
+  const net={isNet:true,onLost:null,_peer:peer,
     on(t,f){(H[t]=H[t]||[]).push(f);return()=>{H[t]=(H[t]||[]).filter(x=>x!==f)}},
     emit(t,d){deliver(t,myId,d);const m={t:'emit',topic:t,data:d,from:myId};if(host)bcast(m);else send(hostConn,m);return Promise.resolve()},
     presence(p){applyP(myId,p);rebuild();Object.assign(patchQ,p);
@@ -1144,21 +1145,26 @@ function buildNet(peer,myId,host){
 async function makeNet(code,host){
   if(!(await loadPeerLib()))throw new Error('Could not load the online library. Check your connection and try again.');
   return new Promise((resolve,reject)=>{
-    let tries=0,done=false;
+    let tries=0,done=false,retryJoin=null;
     const open=c=>{
       let peer;try{peer=host?new Peer('bra3d-'+c,PEER_OPTS):new Peer(PEER_OPTS)}catch(e){reject(e);return}
       peer.on('disconnected',()=>{setTimeout(()=>{try{if(!peer.destroyed&&peer.disconnected)peer.reconnect()}catch(e){}},1000)});
       peer.on('error',err=>{
         if(done){if(err.type==='network'||err.type==='server-error'||err.type==='socket-error'){setTimeout(()=>{try{if(!peer.destroyed&&peer.disconnected)peer.reconnect()}catch(e){}},3000)}return}
         if(host&&err.type==='unavailable-id'&&tries++<4){try{peer.destroy()}catch(e){}open(genCode());return}
+        if(!host&&err.type==='peer-unavailable'&&retryJoin){retryJoin();return}
         done=true;try{peer.destroy()}catch(e){}
-        reject(new Error(err.type==='peer-unavailable'?'No host found for that code. Check it, and make sure the host is still in the game.':err.type==='browser-incompatible'?'This browser does not support online play.':'Could not connect ('+(err.type||'network error')+'). Check your internet and try again.'))});
+        reject(new Error(err.type==='peer-unavailable'?'No host found for that code. Check the code, make sure the host still has the game open, and that you both opened the same link (the Claude page and the website cannot play together).':err.type==='browser-incompatible'?'This browser does not support online play.':'Could not connect ('+(err.type||'network error')+'). Check your internet and try again.'))});
       peer.on('open',id=>{
         const net=buildNet(peer,id,host);
         if(host){done=true;resolve({room:net,code:c});return}
-        const conn=peer.connect('bra3d-'+c,{reliable:true});
-        const to=setTimeout(()=>{if(!done){done=true;try{peer.destroy()}catch(e){}reject(new Error('Could not reach the host. Check the code; if it is right, your networks may be blocking the connection, so try the same Wi-Fi.'))}},20000);
-        conn.on('open',()=>{if(done)return;done=true;clearTimeout(to);net._attach(conn);resolve({room:net,code:c})})})};
+        const t0=Date.now();let missing=false;
+        const to=setTimeout(()=>{if(!done){done=true;try{peer.destroy()}catch(e){}reject(new Error(!missing?'Found the host but could not connect. Your networks may be blocking it: try both on the same Wi-Fi.':'No host found for that code. Check the code, make sure the host still has the game open, and that you both opened the same link (the Claude page and the website cannot play together).'))}},32000);
+        const tryConn=()=>{if(done)return;const conn=peer.connect('bra3d-'+c,{reliable:true});
+          conn.on('open',()=>{if(done)return;done=true;clearTimeout(to);net._attach(conn);resolve({room:net,code:c})})};
+        retryJoin=()=>{if(done)return;missing=true;const el=$('join-msg');if(el)el.textContent='Looking for the host… ('+Math.max(0,30-Math.round((Date.now()-t0)/1000))+'s) Make sure they still have the game open.';
+          if(Date.now()-t0<28000)setTimeout(tryConn,2500)};
+        tryConn()})};
     open(code)})}
 async function getRoom(code,host){
   if(window.claude&&window.claude.use){try{const R=await window.claude.use('room');if(R)return{room:await R.join(code),code}}catch(e){}}
@@ -1182,7 +1188,7 @@ async function start(o){
   me.team=o.team===1?1:0;S.team=me.team;saveS();
   mode='playing';paused=false;enter('buy',1);
   show('buy');updHint();
-  if(rm&&!hosting)setTimeout(()=>{if(mode==='playing'&&rm&&!remotes().length)note('No host found in this room yet — check the code')},4000);
+  if(rm&&!hosting)setTimeout(()=>{if(mode==='playing'&&rm&&!remotes().length)note('No host in this room yet. Check the code and that you both opened the same link')},4000);
 }
 let hooked=null;
 function hookRoom(){
